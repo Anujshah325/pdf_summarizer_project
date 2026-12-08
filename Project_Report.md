@@ -1,4 +1,31 @@
 PDF Document Summarizer: Project Report
+
+> **Update, December 2026.** This report describes the first version of the project. Since then:
+> - The pipeline moved into one package, `pdfsum/`, shared by the CLI, the Django web app and the evals.
+> - Poppler and pdf2image were replaced by pdfium, and OCR now runs per page.
+> - The transformers `pipeline()` calls that transformers 5 removed were replaced with direct model calls, and summaries use map-reduce.
+> - The `sentencepiece` translation problem is solved on Python 3.12.
+> - The Gemini key moved to `.env`.
+> - The project now has tests, an end-to-end test and an eval suite.
+>
+> **Second update: grounded, verified AI.** The summarizer became a grounded document-AI system:
+> - Every summary sentence cites its pages and is fact-checked by an NLI verifier (DeBERTa-v3).
+>   The check adds an exact match on names and numbers, aligned contradiction detection, and
+>   claim decomposition. Unsupported sentences are rewritten (Gemini), removed or flagged.
+> - The local summarizer is page-aware, so multi-topic documents are no longer summarized from
+>   their first page only.
+> - Document Q&A uses hybrid retrieval (BM25 + bge embeddings, RRF, cross-encoder rerank), a
+>   SQuAD 2.0 reader that can answer "not in the document", and verified Gemini answers.
+> - The evals cover:
+>   - system comparisons with bootstrap confidence intervals;
+>   - an independent NLI faithfulness metric;
+>   - a hallucination-detection benchmark (99/99 planted errors caught, 0/42 false alarms);
+>   - a Q&A retrieval ablation;
+>   - a GovReport benchmark;
+>   - a human-label agreement tool.
+>
+> See README.md for current setup, usage and measured results.
+
 1. Introduction and Project Overview
 This report details the development of a Python-based application designed to efficiently summarize PDF documents. The primary objective was to create a tool capable of extracting text from various PDF types—both native (text-selectable) and scanned (image-based) documents—and subsequently generating concise, relevant summaries. The application leverages Natural Language Processing (NLP) techniques and Optical Character Recognition (OCR) to achieve its goals, providing a robust solution for quickly grasping the essence of lengthy documents.
 

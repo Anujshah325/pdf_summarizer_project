@@ -1,0 +1,14 @@
+{
+  "_comment": "Quality gates for python -m evals.run. A metric that was not measured in a run is reported as n/a and not gated.",
+  "unexpected_errors": {"max": 0},
+  "robustness_pass_rate": {"min": 1.0},
+  "method_accuracy": {"min": 1.0},
+  "language_accuracy": {"min": 1.0},
+  "native_cer_mean": {"max": 0.02},
+  "ocr_cer_mean": {"max": 0.08},
+  "key_point_coverage_mean": {"min": 0.6},
+  "unsupported_entity_rate_mean": {"max": 0.1},
+  "forbidden_hits_total": {"max": 0},
+  "repeated_trigram_rate_max": {"max": 0.05},
+  "judge_faithfulness_mean": {"min": 0.9}
+}
