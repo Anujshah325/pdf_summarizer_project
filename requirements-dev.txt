@@ -1,0 +1,8 @@
+# Tests, evals and the end-to-end script.
+-r requirements.txt
+pytest>=8
+pytest-django>=4.9
+fpdf2>=2.7
+pypdf>=5
+rapidfuzz>=3
+selenium>=4.20

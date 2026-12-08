@@ -1,0 +1,10 @@
+.venv/
+var/
+.env
+**/__pycache__/
+evals/results/
+evals/dataset/generated/
+evals/dataset/private/
+evals/dataset/public/
+evals/labels/
+.git/

@@ -1,0 +1,4 @@
+# Serving the web app in a container (see Dockerfile).
+-r requirements.txt
+gunicorn>=22
+whitenoise>=6.6
