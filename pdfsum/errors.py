@@ -37,3 +37,7 @@ class OCRUnavailableError(PDFSummarizerError):
 
 class ModelLoadError(PDFSummarizerError):
     code = "model_load"
+
+
+class UnsupportedFileError(PDFSummarizerError):
+    code = "unsupported_file"

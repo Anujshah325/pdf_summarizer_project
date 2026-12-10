@@ -62,6 +62,16 @@ def _env_float(name: str, default: float, low: float = 0.0, high: float = 1.0) -
     return number
 
 
+def _choice(name: str, options: tuple[str, ...], default: str) -> str:
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    if value not in options:
+        log.warning("%s=%r is not one of %s; using %s", name, value, options, default)
+        return default
+    return value
+
+
 VAR_DIR = Path(os.environ.get("PDFSUM_VAR_DIR", BASE_DIR / "var")).resolve()
 
 # Keep model downloads inside the project folder unless the user says otherwise.
@@ -96,6 +106,7 @@ class Settings:
     ocr_dpi: int
     ocr_min_chars_per_page: int
     max_pages: int
+    detect_tables: bool
     gemini_api_key: str | None
     gemini_model: str
     gemini_judge_model: str
@@ -106,6 +117,10 @@ class Settings:
     entail_threshold: float
     contradiction_threshold: float
     embedding_model: str
+    embedding_backend: str
+    gemini_embedding_model: str
+    embedding_dimensions: int
+    question_generation: str
     reranker_model: str
     reader_model: str
     var_dir: Path
@@ -127,6 +142,8 @@ def get_settings() -> Settings:
         ocr_dpi=_env_int("OCR_DPI", 300),
         ocr_min_chars_per_page=_env_int("OCR_MIN_CHARS_PER_PAGE", 25),
         max_pages=_env_int("MAX_PAGES", 300),
+        # Find tables with pdfplumber so each one stays together as a Q&A passage.
+        detect_tables=_env_bool("DETECT_TABLES", True),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip() or None,
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
         # A different, stronger model judges summaries, to limit self-preference bias.
@@ -138,6 +155,12 @@ def get_settings() -> Settings:
         entail_threshold=_env_float("ENTAIL_THRESHOLD", 0.5),
         contradiction_threshold=_env_float("CONTRADICTION_THRESHOLD", 0.9),
         embedding_model=os.environ.get("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"),
+        # auto = Gemini embeddings when GEMINI_API_KEY is set, otherwise EMBEDDING_MODEL (local).
+        embedding_backend=_choice("EMBEDDING_BACKEND", ("auto", "gemini", "local"), "auto"),
+        gemini_embedding_model=os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2"),
+        embedding_dimensions=_env_int("EMBEDDING_DIMENSIONS", 768, minimum=128),
+        # auto = generate the questions each passage answers when Gemini is configured; or off.
+        question_generation=_choice("QUESTION_GENERATION", ("auto", "off"), "auto"),
         reranker_model=os.environ.get("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L6-v2"),
         reader_model=os.environ.get("READER_MODEL", "deepset/tinyroberta-squad2"),
         var_dir=VAR_DIR,

@@ -12,6 +12,7 @@ Design notes
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -31,6 +32,8 @@ from .errors import PDFSummarizerError
 log = logging.getLogger(__name__)
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+EMBED_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
+EMBED_BATCH = 100  # texts per batchEmbedContents request
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
@@ -145,8 +148,8 @@ class GeminiClient:
         return self.cache_dir / f"{hashlib.sha256(key.encode('utf-8')).hexdigest()}.json"
 
     # --- HTTP --------------------------------------------------------------
-    def _post(self, model: str, body: dict) -> dict:
-        url = API_URL.format(model=model)
+    def _post(self, model: str, body: dict, url_template: str = API_URL) -> dict:
+        url = url_template.format(model=model)
         headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
         for attempt in range(self.max_retries + 1):
             try:
@@ -190,8 +193,10 @@ class GeminiClient:
 
     # --- public ----------------------------------------------------------------
     def generate(self, prompt: str, *, schema: dict | None = None, system: str | None = None,
-                 model: str | None = None, usage: LLMUsage | None = None) -> LLMReply:
-        """Send one prompt. With schema, the reply is parsed and validated JSON (reply.data)."""
+                 model: str | None = None, usage: LLMUsage | None = None,
+                 images: list[tuple[str, bytes]] | None = None) -> LLMReply:
+        """Send one prompt. With schema, the reply is parsed and validated JSON (reply.data).
+        images: [(mime type, bytes)] sent before the text (e.g. a photo to transcribe)."""
         model = model or self.model
         full_prompt = f"{system.strip()}\n\n{prompt}" if system else prompt
         if schema:
@@ -199,7 +204,10 @@ class GeminiClient:
                 "\n\nReply with JSON only, no prose and no code fences, matching this JSON Schema:\n"
                 + json.dumps(schema, ensure_ascii=False)
             )
-        cache_path = self._cache_path(model, full_prompt, schema)
+        image_parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode("ascii")}}
+                       for mime, data in images or []]
+        image_key = "".join(hashlib.sha256(data).hexdigest() for _, data in images or [])
+        cache_path = self._cache_path(model, full_prompt + image_key, schema)
         if cache_path and cache_path.is_file():
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
             reply = LLMReply(cached["text"], cached.get("data"), model, cached.get("prompt_tokens", 0),
@@ -210,7 +218,7 @@ class GeminiClient:
 
         last_error: Exception | None = None
         for attempt in range(2 if schema else 1):  # one re-ask if the JSON is malformed
-            body: dict = {"contents": [{"role": "user", "parts": [{"text": full_prompt}]}]}
+            body: dict = {"contents": [{"role": "user", "parts": [*image_parts, {"text": full_prompt}]}]}
             if schema and self._json_mode_supported:
                 body["generationConfig"] = {"responseMimeType": "application/json"}
             started = time.perf_counter()
@@ -246,6 +254,31 @@ class GeminiClient:
                 "prompt_tokens": reply.prompt_tokens, "output_tokens": reply.output_tokens,
             }, ensure_ascii=False), encoding="utf-8")
         return reply
+
+
+    def embed(self, texts: list[str], *, model: str, dimensions: int | None = None,
+              task_type: str | None = None) -> list[list[float]]:
+        """Embedding vectors for texts, in input order (batchEmbedContents, EMBED_BATCH at a time).
+        Vectors are returned as the API sends them; callers normalise."""
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), EMBED_BATCH):
+            requests_ = []
+            for text in texts[start : start + EMBED_BATCH]:
+                item: dict = {"model": f"models/{model}", "content": {"parts": [{"text": text}]}}
+                if dimensions:
+                    item["outputDimensionality"] = dimensions
+                if task_type:
+                    item["taskType"] = task_type
+                requests_.append(item)
+            try:
+                payload = self._post(model, {"requests": requests_}, EMBED_URL)
+            except _HTTPError as exc:
+                raise LLMError(exc.user_message().replace("GEMINI_MODEL", "GEMINI_EMBEDDING_MODEL")) from exc
+            embeddings = payload.get("embeddings") or []
+            if len(embeddings) != len(requests_) or not all(e.get("values") for e in embeddings):
+                raise LLMError("Gemini returned an incomplete embedding batch.")
+            vectors.extend(e["values"] for e in embeddings)
+        return vectors
 
 
 class _HTTPError(Exception):

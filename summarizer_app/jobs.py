@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -65,6 +66,7 @@ def _run(summary_id, pdf_path: Path, in_thread: bool = False) -> None:
             record.verification = result.verification
             record.usage = result.usage
             record.pages = result.pages
+            _index(record, report)
         record.progress = ""
         record.finished_at = timezone.now()
         record.save()
@@ -75,6 +77,22 @@ def _run(summary_id, pdf_path: Path, in_thread: bool = False) -> None:
             log.warning("Could not delete upload %s", pdf_path)
         if in_thread:
             connection.close()  # each thread owns its own DB connection
+
+
+def _index(record: Summary, report) -> None:
+    """Embed the passages for Q&A now, so the first question is fast. Not fatal: on failure
+    the document is indexed when it is first asked about."""
+    from .vectorstore import index_summary
+
+    report("Indexing for questions")
+    started = time.perf_counter()
+    try:
+        chunks = index_summary(record)
+    except Exception as exc:
+        log.warning("Indexing summary %s failed: %s", record.pk, exc, exc_info=True)
+        return
+    record.timings = {**(record.timings or {}), "indexing_s": round(time.perf_counter() - started, 2),
+                      "chunks": chunks}
 
 
 def start_job(summary: Summary, pdf_path: Path) -> None:

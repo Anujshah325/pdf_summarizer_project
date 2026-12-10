@@ -6,7 +6,8 @@ from typing import Callable
 
 # Split after sentence punctuation when the next word starts like a new sentence,
 # and always at paragraph breaks.
-_SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])[\"')\]]?\s+(?=[\"'(\[]?[A-Z0-9])")
+# A closing quote or bracket after the punctuation stays with its sentence ('... meet." The').
+_SENTENCE_BOUNDARY = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"')\]”’]))\s+(?=[\"'(\[“‘]?[A-Z0-9])")
 
 
 # A full stop after these usually does not end the sentence.

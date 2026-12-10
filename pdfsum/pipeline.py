@@ -14,7 +14,8 @@ from typing import Callable
 
 from .config import get_settings
 from .document import Document, Page
-from .extraction import extract_text
+from .safety import OPINION_WARNING, find_injections, injection_warning, is_opinion
+from .sources import extract_document
 from .language import detect_language
 from .llm import LLMNotConfigured, LLMUsage, get_client
 from .summarizer import DEFAULT_LENGTH, LENGTH_PRESETS
@@ -82,6 +83,8 @@ def _page_records(document: Document, english: Document | None) -> list[dict]:
         record = {"number": page.number, "text": page.text, "method": page.method}
         if page.number in english_by_number:
             record["english"] = english_by_number[page.number]
+        elif page.blocks:  # structure is in the original language; a translated page uses its English text
+            record["blocks"] = [block.to_dict() for block in page.blocks]
         records.append(record)
     return records
 
@@ -184,12 +187,17 @@ def summarize_pdf(
 
     started = time.perf_counter()
     report("Extracting text")
-    extraction = extract_text(path, progress=report, display_name=name)
+    extraction = extract_document(path, progress=report, display_name=name)
     document = Document.from_extraction(name, extraction)
     timings["extract_s"] = round(time.perf_counter() - started, 3)
 
     language = detect_language(document.text)
     warnings = list(extraction.warnings)
+    injections = find_injections(document.pages)
+    if injections:
+        warnings.append(injection_warning(injections))
+    if is_opinion(document.text):
+        warnings.append(OPINION_WARNING)
     backend_name = resolve_backend(backend)
     if summarizer is not None and backend_name == "local":
         from .backends import LocalBackend

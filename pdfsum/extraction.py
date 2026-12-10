@@ -6,14 +6,18 @@ pypdfium2 wheel, so Poppler is no longer needed.
 """
 from __future__ import annotations
 
+import ctypes
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_raw
 
 from .config import get_settings
+from .safety import HIDDEN_FONT_SIZE, looks_like_injection
+from .structure import Line, PageLayout, build_blocks, text_blocks
 from .errors import (
     CorruptedPDFError,
     EncryptedPDFError,
@@ -26,12 +30,110 @@ from .errors import (
 
 log = logging.getLogger(__name__)
 
+_FONT_NAME = ctypes.create_string_buffer(256)
+
+
+def _is_bold(textpage, index: int) -> bool:
+    try:
+        if pdfium_raw.FPDFText_GetFontWeight(textpage.raw, index) >= 600:
+            return True
+        flags = ctypes.c_int(0)
+        size = pdfium_raw.FPDFText_GetFontInfo(textpage.raw, index, _FONT_NAME, 256, ctypes.byref(flags))
+        name = _FONT_NAME.raw[: max(size - 1, 0)].decode("latin-1", "replace").lower()
+        return any(word in name for word in ("bold", "black", "heavy", "semibold", "demi"))
+    except Exception:
+        return False
+
+
+def _is_white(textpage, index: int) -> bool:
+    r, g, b, a = (ctypes.c_uint(0) for _ in range(4))
+    try:
+        ok = pdfium_raw.FPDFText_GetFillColor(textpage.raw, index, ctypes.byref(r), ctypes.byref(g),
+                                              ctypes.byref(b), ctypes.byref(a))
+    except Exception:
+        return False
+    return bool(ok) and min(r.value, g.value, b.value) >= 245 or (bool(ok) and a.value == 0)
+
+
+def page_layout(textpage, text: str, page_height: float, tables: list) -> PageLayout:
+    """Lines of the page text with their font size and boldness (pdfium knows both for every
+    character, and character i of get_text_range() is character i of the page), and the
+    tables found on the page, each line marked when it lies inside a table's area."""
+    layout = PageLayout(tables=[rows for _, rows in tables])
+    count = textpage.count_chars()
+    if count != len(text):  # the text and the character index disagree: no reliable layout
+        layout.lines = [Line(line) for line in text.split("\n")]
+        return layout
+    start = 0
+    for end in [i for i, ch in enumerate(text) if ch == "\n"] + [len(text)]:
+        chars = [i for i in range(start, end) if not text[i].isspace()]
+        line = Line(text[start:end].rstrip("\r"))
+        if chars:
+            sizes = sorted(pdfium_raw.FPDFText_GetFontSize(textpage.raw, i) for i in chars)
+            line.size = round(sizes[len(sizes) // 2], 2)
+            line.bold = _is_bold(textpage, chars[0]) and _is_bold(textpage, chars[-1])
+            # Hidden from a human reader: microscopic text, or white text that addresses an AI
+            # (white text alone is common in coloured table headers and banners).
+            sample = chars[:: max(1, len(chars) // 8)]
+            line.hidden = 0 < line.size < HIDDEN_FONT_SIZE or (
+                all(_is_white(textpage, i) for i in sample) and looks_like_injection(line.text))
+            if tables:
+                boxes = [textpage.get_charbox(i) for i in chars[:: max(1, len(chars) // 8)]]
+                x = sorted((b[0] + b[2]) / 2 for b in boxes)[len(boxes) // 2]
+                y = page_height - sorted((b[1] + b[3]) / 2 for b in boxes)[len(boxes) // 2]  # top-based
+                for index, ((x0, top, x1, bottom), _) in enumerate(tables):
+                    if x0 - 2 <= x <= x1 + 2 and top - 2 <= y <= bottom + 2:
+                        line.table = index
+                        break
+        layout.lines.append(line)
+        start = end + 1
+    return layout
+
+
+def has_ruling_lines(page, minimum: int = 4) -> bool:
+    """Whether the page draws at least `minimum` vector paths. pdfplumber's default table finder
+    needs ruling lines, so pages without any are skipped (parsing a page costs ~0.3 s)."""
+    count = 0
+    try:
+        for _ in page.get_objects(filter=[pdfium_raw.FPDF_PAGEOBJ_PATH], max_depth=3):
+            count += 1
+            if count >= minimum:
+                return True
+    except Exception:
+        return True
+    return False
+
+
+def find_tables(plumber_pdf, index: int, page=None) -> list:
+    """[(bbox, rows)] for the tables pdfplumber finds on a page; bbox is (x0, top, x1, bottom)."""
+    if plumber_pdf is None or (page is not None and not has_ruling_lines(page)):
+        return []
+    try:
+        found = plumber_pdf.pages[index].find_tables()
+        return [(table.bbox, table.extract()) for table in found]
+    except Exception as exc:  # table detection is an extra; never lose the page over it
+        log.warning("table detection failed on page %s: %s", index + 1, exc)
+        return []
+
+
+def _open_plumber(path: Path):
+    if not get_settings().detect_tables:
+        return None
+    try:
+        import pdfplumber
+
+        return pdfplumber.open(str(path))
+    except Exception as exc:
+        log.warning("pdfplumber could not open %s: %s", path.name, exc)
+        return None
+
 
 @dataclass
 class PageText:
     number: int  # 1-based
     text: str
     method: str  # "native" or "ocr"
+    blocks: list = field(default_factory=list)  # structure.Block: headings, text, tables
 
 
 @dataclass
@@ -138,6 +240,7 @@ def extract_text(
     path = Path(path)
     name = display_name or path.name  # what users see in messages
     pdf = open_pdf(path, name)
+    plumber_pdf = None
     try:
         page_count = len(pdf)
         if page_count == 0:
@@ -147,6 +250,8 @@ def extract_text(
                 f"'{name}' has {page_count} pages; the limit is {settings.max_pages}."
             )
         result = ExtractionResult(pages=[])
+        layouts: dict[int, PageLayout] = {}
+        plumber_pdf = _open_plumber(path)
         ocr_failed: str | None = None
         for index in range(page_count):
             try:
@@ -161,6 +266,20 @@ def extract_text(
                     textpage = page.get_textpage()
                     try:
                         native = textpage.get_text_range() or ""
+                        if len(native.strip()) >= settings.ocr_min_chars_per_page:
+                            try:
+                                layout = page_layout(textpage, native, page.get_size()[1],
+                                                     find_tables(plumber_pdf, index, page))
+                                hidden = [line for line in layout.lines if line.hidden]
+                                if hidden:
+                                    layout.lines = [line for line in layout.lines if not line.hidden]
+                                    native = "\n".join(line.text for line in layout.lines)
+                                    result.warnings.append(
+                                        f"Page {index + 1}: {len(hidden)} line(s) of hidden text (white or "
+                                        "microscopic) were ignored.")
+                                layouts[index] = layout
+                            except Exception as exc:
+                                log.warning("layout of page %s of %s failed: %s", index + 1, name, exc)
                     finally:
                         textpage.close()
                 except Exception as exc:
@@ -192,9 +311,23 @@ def extract_text(
                 page.close()
     finally:
         pdf.close()
+        if plumber_pdf is not None:
+            plumber_pdf.close()
+    _add_blocks(result, layouts)
 
     if not result.text.strip():
         if ocr_failed:
             raise OCRUnavailableError(ocr_failed)
         raise NoTextExtractedError(f"No readable text was found in '{name}'.")
     return result
+
+
+def _add_blocks(result: ExtractionResult, layouts: dict) -> None:
+    """Structure for every page: font-based for pages with a layout, text rules otherwise."""
+    native = [(page, layouts[page.number - 1]) for page in result.pages
+              if page.method == "native" and page.number - 1 in layouts]
+    for (page, _), blocks in zip(native, build_blocks([layout for _, layout in native])):
+        page.blocks = blocks
+    for page in result.pages:
+        if not page.blocks and page.text.strip():
+            page.blocks = text_blocks(page.text)
