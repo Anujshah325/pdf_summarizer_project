@@ -5,14 +5,14 @@ Everything here runs offline except the Gemini systems and the Gemini judge, whi
 
 | Command | What it measures | Typical time (CPU) |
 |---|---|---|
-| `python -m evals.run --extraction-only` | text extraction, OCR routing, language detection, robustness to bad files | < 1 min |
-| `python -m evals.run [--system local+verify]` | one system over the full suite, gated by `thresholds.json` | 15–25 min |
-| `python -m evals.compare --systems local,local+verify` | several systems on the same cases, with 95% intervals and paired deltas | 2× the above |
-| `python -m evals.qa_eval` | Q&A retrieval ablation, answer accuracy, citations, abstention | ~3 min |
-| `python -m evals.benchmark --fetch` | public benchmark (GovReport) with ROUGE and faithfulness | 20–40 min |
-| `python -m evals.hallucination_bench` | can the checkers catch corrupted sentences (numbers, names, negations…)? | ~10 min |
-| `python -m evals.rescore <compare folder>` | recompute faithfulness metrics after an evaluator change, without regenerating summaries | ~2 min |
-| `python -m evals.labeling export … / score …` | agreement of the automatic checkers with human labels | (your labelling time) |
+| `uv run python -m evals.run --extraction-only` | text extraction, OCR routing, language detection, robustness to bad files | < 1 min |
+| `uv run python -m evals.run [--system local+verify]` | one system over the full suite, gated by `thresholds.json` | 15–25 min |
+| `uv run python -m evals.compare --systems local,local+verify` | several systems on the same cases, with 95% intervals and paired deltas | 2× the above |
+| `uv run python -m evals.qa_eval` | Q&A retrieval ablation, answer accuracy, citations, abstention | ~3 min |
+| `uv run python -m evals.benchmark --fetch` | public benchmark (GovReport) with ROUGE and faithfulness | 20–40 min |
+| `uv run python -m evals.hallucination_bench` | can the checkers catch corrupted sentences (numbers, names, negations…)? | ~10 min |
+| `uv run python -m evals.rescore <compare folder>` | recompute faithfulness metrics after an evaluator change, without regenerating summaries | ~2 min |
+| `uv run python -m evals.labeling export … / score …` | agreement of the automatic checkers with human labels | (your labelling time) |
 
 ## Datasets
 
@@ -95,3 +95,12 @@ Each metric is a mean over documents, with a 95% percentile **bootstrap** interv
 over the documents both systems summarized; ✔/✘ mark differences whose interval excludes
 zero. The synthetic suite is small (about 12 summarized documents), so the intervals are wide.
 Read them before you read the point estimates.
+
+## Retrieval, structure and stress evals
+
+| Command | What it measures |
+|---|---|
+| `python -m evals.retrieval_bench --fetch` | Embedding models through the app's own retrieval code: SQuAD 2.0 within-article paragraph search (like searching one PDF) and BEIR SciFact (public, comparable). nDCG@10, R@1/5/20, MRR, speed. `--models gemini:gemini-embedding-2@768` measures Gemini embeddings (needs `GEMINI_API_KEY`). |
+| `python -m evals.structure_eval` | The same generated report with tables indexed flat vs structure-aware; answer-in-top-k, offline answer accuracy, cited page. |
+| `python -m evals.multipart_eval` | Multi-part questions on a generated 9-page book (each fact on its own page; two people, so mixed-up answers are caught). Each expected part is scored on its own: fact parts correct and right page cited, quote recall for list parts, "not found" for parts the book does not answer. Also: single questions wrongly split (target 0) and still answered. Compares answering as one question vs splitting. `--backend gemini` with a key. |
+| `python -m evals.stress_eval` | Prompt-injection attacks (visible, white, microscopic, Q&A poisoning, fake system prompt, closing the `<document>` block): leaked, still on task, Q&A correct, detected. Bias: opinion attribution, both sides of a debate covered, loaded words added. Runs Gemini too when a key is set. |

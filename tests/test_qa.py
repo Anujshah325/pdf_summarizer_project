@@ -8,25 +8,7 @@ from evals.qa_eval import contains_answer, threshold_sweep
 from pdfsum.qa import NOT_FOUND, Retriever, answer_question, reciprocal_rank_fusion
 from pdfsum.retrieval import tokenize
 
-from .conftest import FakeVerifier
-
-
-class FakeEmbedder:
-    """Bag-of-words vectors over a fixed vocabulary: a stand-in for a dense model."""
-
-    def __init__(self):
-        self.vocab: dict[str, int] = {}
-
-    def encode(self, texts):
-        import torch
-
-        rows = []
-        for text in texts:
-            vector = torch.zeros(512)
-            for token in tokenize(text.replace("Represent this sentence for searching relevant passages: ", "")):
-                vector[self.vocab.setdefault(token, len(self.vocab) % 512)] += 1
-            rows.append(torch.nn.functional.normalize(vector, dim=0))
-        return torch.stack(rows)
+from .conftest import FakeEmbedder, FakeVerifier
 
 
 class FakeReranker:
@@ -161,3 +143,77 @@ def test_reader_abstains_on_negative_margin(env_settings, monkeypatch):
     r = Retriever(doc, embedder=FakeEmbedder(), reranker=FakeReranker())
     answer = answer_question("Is the clinic friendly to staff?", retriever=r)
     assert not answer.answerable and answer.reason == "the passages do not contain an answer"
+
+
+# --- embedding profiles ------------------------------------------------------------------
+
+class _CharTokenizer:
+    """Token id = character code; pads with 0 and returns an attention mask, like HF tokenizers."""
+
+    def __call__(self, texts, truncation, max_length, padding, return_tensors):
+        import torch
+
+        ids = [[ord(c) for c in t[:max_length]] or [1] for t in texts]
+        width = max(len(i) for i in ids)
+        return {"input_ids": torch.tensor([i + [0] * (width - len(i)) for i in ids]),
+                "attention_mask": torch.tensor([[1] * len(i) + [0] * (width - len(i)) for i in ids])}
+
+
+class _EchoModel:
+    """hidden state of token t = [len(text) at CLS position..., t]: easy to check pooling by hand."""
+
+    def __call__(self, input_ids, attention_mask):
+        import types
+
+        import torch
+
+        lengths = attention_mask.sum(1, keepdim=True).float()
+        hidden = torch.stack([lengths.expand_as(input_ids.float()), input_ids.float()], dim=-1)
+        return types.SimpleNamespace(last_hidden_state=hidden)
+
+
+def _embedder(profile):
+    import threading
+
+    from pdfsum.qa import Embedder
+
+    e = Embedder.__new__(Embedder)
+    e.tokenizer, e.model, e.profile, e.name, e._lock = _CharTokenizer(), _EchoModel(), profile, "fake", threading.Lock()
+    return e
+
+
+def test_embedder_keeps_input_order_when_batching_by_length():
+    from pdfsum.qa import EmbeddingProfile
+
+    texts = ["a" * 9, "b", "c" * 4, "d" * 2]
+    vectors = _embedder(EmbeddingProfile("cls")).encode(texts, batch_size=2)
+    lengths = [9, 1, 4, 2]
+    for row, (text, n) in enumerate(zip(texts, lengths)):
+        expected = torch_normalize([n, ord(text[0])])
+        assert vectors[row].tolist() == pytest.approx(expected)
+
+
+def torch_normalize(values):
+    norm = sum(v * v for v in values) ** 0.5
+    return [v / norm for v in values]
+
+
+def test_mean_pooling_ignores_padding():
+    from pdfsum.qa import EmbeddingProfile
+
+    vectors = _embedder(EmbeddingProfile("mean")).encode(["ab", "abcd"], batch_size=2)
+    # "ab" padded to 4 tokens: the mean must use only its 2 real tokens (a=97, b=98)
+    assert vectors[0].tolist() == pytest.approx(torch_normalize([2, 97.5]))
+
+
+def test_profiles_add_the_right_prefixes():
+    from pdfsum.qa import EmbeddingProfile, embedding_profile
+
+    seen = []
+    e = _embedder(EmbeddingProfile("mean", "query: ", "passage: "))
+    e.encode = lambda texts, batch_size=32: seen.extend(texts)
+    e.encode_queries(["q"]), e.encode_passages(["p"])
+    assert seen == ["query: q", "passage: p"]
+    assert embedding_profile("BAAI/bge-base-en-v1.5").query_prefix.startswith("Represent this sentence")
+    assert embedding_profile("intfloat/e5-base-v2").pooling == "mean"
+    assert embedding_profile("some/unknown-model").query_prefix == ""

@@ -11,6 +11,7 @@ import pytest
 from evals import pdf_factory as pf
 from evals.corpus import DOCUMENTS
 from pdfsum.config import get_settings
+from pdfsum.retrieval import tokenize
 from pdfsum.summarizer import SummaryOutput
 
 PROJECT = Path(__file__).resolve().parent.parent
@@ -58,6 +59,26 @@ def pdfs(tmp_path_factory) -> dict[str, Path]:
         "blank": pf.make_blank_pdf(folder / "blank.pdf"),
         "many_pages": pf.make_many_pages_pdf(folder / "many.pdf", 5),
     }
+
+
+class FakeEmbedder:
+    """Bag-of-words vectors over a fixed vocabulary: a stand-in for a dense model."""
+
+    key = "fake:bag-of-words"
+
+    def __init__(self):
+        self.vocab: dict[str, int] = {}
+
+    def encode(self, texts):
+        import torch
+
+        rows = []
+        for text in texts:
+            vector = torch.zeros(512)
+            for token in tokenize(text.replace("Represent this sentence for searching relevant passages: ", "")):
+                vector[self.vocab.setdefault(token, len(self.vocab) % 512)] += 1
+            rows.append(torch.nn.functional.normalize(vector, dim=0))
+        return torch.stack(rows)
 
 
 class FakeVerifier:
@@ -123,3 +144,15 @@ def no_real_reader(request, monkeypatch):
         raise ModelLoadError("reader disabled in fast tests")
 
     monkeypatch.setattr("pdfsum.reader.get_reader", unavailable)
+
+
+@pytest.fixture(autouse=True)
+def fake_embedder(request, monkeypatch):
+    """Fast tests never load a real embedding model or call Gemini for embeddings: one shared
+    bag-of-words embedder (shared, so passages and questions use the same vocabulary)."""
+    if request.node.get_closest_marker("slow"):
+        return None
+    embedder = FakeEmbedder()
+    monkeypatch.setattr("pdfsum.qa.get_embedder", lambda: embedder)
+    monkeypatch.setattr("pdfsum.qa.embedder_for_key", lambda key: embedder)
+    return embedder

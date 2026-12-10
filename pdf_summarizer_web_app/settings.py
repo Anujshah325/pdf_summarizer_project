@@ -29,12 +29,14 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "corsheaders",
     "summarizer_app",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -61,13 +63,21 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "pdf_summarizer_web_app.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": VAR_DIR / "db.sqlite3",
-        "OPTIONS": {"timeout": 20},
+# PostgreSQL (with the pgvector extension for passage embeddings) when DATABASE_URL is set,
+# e.g. postgres://postgres:PASSWORD@localhost:5432/pdfsum ; otherwise a local SQLite file.
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if DATABASE_URL:
+    import dj_database_url
+
+    DATABASES = {"default": dj_database_url.parse(DATABASE_URL, conn_max_age=60, conn_health_checks=True)}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": VAR_DIR / "db.sqlite3",
+            "OPTIONS": {"timeout": 20},
+        }
     }
-}
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -95,6 +105,19 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
+# --- The React frontend (separate project) ---
+# Origins allowed to call /api/ from a browser, comma-separated. The Vite dev server
+# proxies /api, so these only matter when the frontend is served from another origin.
+CORS_ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get(
+    "FRONTEND_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173",
+).split(",") if o.strip()]
+CORS_URLS_REGEX = r"^/api/.*$"
+CORS_ALLOW_CREDENTIALS = False  # auth is the X-Client-Key header, never cookies
+CORS_ALLOW_HEADERS = ["accept", "content-type", "x-client-key"]
+CORS_EXPOSE_HEADERS = ["Content-Disposition"]
+APPEND_SLASH = False
+
 # --- Uploads ---
 PDFSUM_UPLOAD_DIR = VAR_DIR / "uploads"
 FILE_UPLOAD_TEMP_DIR = VAR_DIR / "tmp"
@@ -106,7 +129,7 @@ for _folder in (VAR_DIR, PDFSUM_UPLOAD_DIR, FILE_UPLOAD_TEMP_DIR):
 
 # Run summaries in a background thread (default) or inline (tests).
 PDFSUM_RUN_SYNC = _env_bool("PDFSUM_RUN_SYNC", False)
-# Gemini calls allowed per browser session per minute.
+# Gemini and Q&A calls allowed per client key per minute.
 PDFSUM_GEMINI_RATE_PER_MIN = _env_int("GEMINI_RATE_PER_MIN", 10)
 
 # --- Security: set SECURE_COOKIES=True when the site is served over HTTPS ---

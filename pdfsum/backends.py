@@ -14,6 +14,7 @@ from typing import Protocol
 from .chunking import chunk_text, split_sentences
 from .document import Document, Page
 from .llm import GeminiClient, LLMUsage
+from .safety import NEUTRAL, UNTRUSTED, wrap
 from .textclean import tidy_summary
 from .verify import DraftSentence
 
@@ -172,7 +173,8 @@ REWRITE_SCHEMA = {
 SYSTEM = (
     "You summarize documents faithfully. You use only information stated in the document: "
     "no outside knowledge, guesses or opinions. You keep names, numbers, dates and units exactly "
-    "as written. Every sentence you write cites the page numbers, from the [Page N] markers, that support it."
+    "as written. Every sentence you write cites the page numbers, from the [Page N] markers, that support it.\n"
+    + NEUTRAL + "\n" + UNTRUSTED
 )
 
 SUMMARY_PROMPT = """Summarize the document below for a reader who has not seen it.
@@ -288,7 +290,7 @@ class GeminiBackend:
         if strategy == "stuff":
             reply = self.client.generate(
                 SUMMARY_PROMPT.format(sentences=sentences_hint, words=words_hint, name=document.name,
-                                      body=document.tagged_text()),
+                                      body=wrap(document.tagged_text())),
                 schema=SENTENCES_SCHEMA, system=SYSTEM, usage=usage,
             )
             return Draft(_sentences(reply.data, valid), self.name, strategy)
@@ -298,13 +300,13 @@ class GeminiBackend:
         for number, group in enumerate(groups, start=1):
             reply = self.client.generate(
                 MAP_PROMPT.format(limit=8, name=document.name, part=number, parts=len(groups),
-                                  body=document.tagged_text(group)),
+                                  body=wrap(document.tagged_text(group))),
                 schema=SENTENCES_SCHEMA, system=SYSTEM, usage=usage,
             )
             notes.extend(_sentences(reply.data, {p.number for p in group}))
         note_lines = "\n".join(f"- {n.text} [pages {', '.join(map(str, n.pages)) or 'none'}]" for n in notes)
         reply = self.client.generate(
-            REDUCE_PROMPT.format(sentences=sentences_hint, words=words_hint, name=document.name, notes=note_lines),
+            REDUCE_PROMPT.format(sentences=sentences_hint, words=words_hint, name=document.name, notes=wrap(note_lines)),
             schema=SENTENCES_SCHEMA, system=SYSTEM, usage=usage,
         )
         return Draft(_sentences(reply.data, valid), self.name, strategy, chunks=len(groups), notes=notes)
@@ -315,7 +317,7 @@ class GeminiBackend:
         if not evidence:
             return None
         reply = self.client.generate(
-            REWRITE_PROMPT.format(sentence=sentence, evidence=evidence),
+            REWRITE_PROMPT.format(sentence=sentence, evidence=wrap(evidence)),
             schema=REWRITE_SCHEMA, system=SYSTEM, usage=usage,
         )
         text = " ".join(str(reply.data.get("text", "")).split())
