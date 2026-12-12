@@ -1,0 +1,96 @@
+name: Deploy backend
+
+# Every push to main: run CI, then build the cloud image, push it to Artifact Registry and
+# roll it out on Cloud Run. Also runnable by hand (Actions tab > Deploy backend > Run workflow).
+#
+# GitHub signs in to Google Cloud with Workload Identity Federation: no key is stored in GitHub.
+# Only this GitHub account and only refs/heads/main can get credentials (set on the provider).
+# The deployer account can roll out revisions but cannot change who may call the service, so a
+# deploy never re-opens a site that was taken down.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false  # never stop a rollout half way
+
+permissions:
+  contents: read
+  id-token: write  # for Workload Identity Federation
+
+env:
+  PROJECT_ID: rag-517511
+  REGION: asia-south1
+  SERVICE: pdfsum-api
+  IMAGE: asia-south1-docker.pkg.dev/rag-517511/pdfsum/api
+  WIF_PROVIDER: projects/985487081040/locations/global/workloadIdentityPools/github/providers/github
+  DEPLOY_SA: github-deployer@rag-517511.iam.gserviceaccount.com
+  RUN_SA: pdfsum-run@rag-517511.iam.gserviceaccount.com
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Add required reviewers to this environment in the repo settings to approve each deploy.
+    environment:
+      name: production
+      url: https://rag-517511.web.app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push the image (tagged with the commit)
+        run: |
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker build -f Dockerfile.cloud -t "${IMAGE}:${GITHUB_SHA}" -t "${IMAGE}:latest" .
+          docker push "${IMAGE}:${GITHUB_SHA}"
+          docker push "${IMAGE}:latest"
+
+      # The same settings as deploy/deploy_gcp.sh. Cloud Run switches traffic only when the new
+      # revision starts, and the container runs the migrations before it starts listening, so a
+      # failed migration or a crash at startup fails this step and keeps the old revision live.
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy "${SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" \
+            --image="${IMAGE}:${GITHUB_SHA}" \
+            --service-account="${RUN_SA}" \
+            --add-cloudsql-instances="${PROJECT_ID}:${REGION}:pdfsum-db" \
+            --set-secrets=DATABASE_URL=DATABASE_URL:latest,DJANGO_SECRET_KEY=DJANGO_SECRET_KEY:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest \
+            --env-vars-file=deploy/env.cloudrun.yaml \
+            --no-cpu-throttling --min-instances=0 --max-instances=1 --cpu=1 --memory=1Gi \
+            --timeout=300 --concurrency=20 \
+            --labels="commit=${GITHUB_SHA::12}" --quiet
+          # After a rollback, traffic is pinned to an old revision; send it to the new one again.
+          gcloud run services update-traffic "${SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" --to-latest --quiet
+
+      - name: Smoke test
+        run: |
+          URL=$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.url)')
+          if gcloud run services get-iam-policy "${SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" --format=json | grep -q allUsers; then
+            curl -fsS --retry 5 --retry-delay 5 "${URL}/api/health" | grep -q '"ok"'
+            curl -fsS "${URL}/api/config" | grep -q '"model_mode": "cloud"'
+            echo "Smoke test passed: ${URL}"
+          else
+            echo "::notice::The service is private (site taken down), so the public smoke test was skipped. The revision started, which means migrations ran."
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "### Backend deployed"
+            echo "- Image: \`${IMAGE}:${GITHUB_SHA}\`"
+            echo "- Revision: \`$(gcloud run services describe "${SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.latestReadyRevisionName)')\`"
+            echo "- Roll back: Actions > Roll back backend > Run workflow"
+          } >> "$GITHUB_STEP_SUMMARY"
