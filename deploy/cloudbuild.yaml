@@ -1,0 +1,11 @@
+# Build the cloud image (Dockerfile.cloud) in Cloud Build and push it to Artifact Registry.
+#   gcloud builds submit --config deploy/cloudbuild.yaml --substitutions=_TAG=v1 .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "Dockerfile.cloud", "-t", "${_IMAGE}:${_TAG}", "-t", "${_IMAGE}:latest", "."]
+images: ["${_IMAGE}:${_TAG}", "${_IMAGE}:latest"]
+substitutions:
+  _IMAGE: asia-south1-docker.pkg.dev/rag-517511/pdfsum/api
+  _TAG: latest
+options:
+  logging: CLOUD_LOGGING_ONLY

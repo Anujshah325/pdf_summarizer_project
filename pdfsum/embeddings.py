@@ -11,6 +11,8 @@ Vectors are cut to the requested size and L2-normalised here, whatever the API r
 """
 from __future__ import annotations
 
+import numpy as np
+
 from .llm import get_client
 
 QUERY_FORMAT = "task: search result | query: {}"
@@ -35,18 +37,18 @@ class GeminiEmbedder:
     def client(self):
         return self._client or get_client()
 
-    def _encode(self, texts: list[str], task_type: str, text_format: str):
-        import torch
-
+    def _encode(self, texts: list[str], task_type: str, text_format: str) -> np.ndarray:
+        """Unit-length float32 vectors, one row per text (numpy, so cloud mode needs no torch)."""
         if not texts:
-            return torch.empty(0)
+            return np.empty((0, self.dimensions), dtype=np.float32)
         if _uses_task_types(self.name):
             values = self.client.embed(texts, model=self.name, dimensions=self.dimensions, task_type=task_type)
         else:
             values = self.client.embed([text_format.format(t) for t in texts], model=self.name,
                                        dimensions=self.dimensions)
-        vectors = torch.tensor(values, dtype=torch.float32)[:, : self.dimensions]
-        return torch.nn.functional.normalize(vectors, dim=-1)
+        vectors = np.asarray(values, dtype=np.float32)[:, : self.dimensions]
+        norms = np.linalg.norm(vectors, axis=-1, keepdims=True)
+        return vectors / np.maximum(norms, 1e-12)
 
     def encode_passages(self, texts: list[str]):
         return self._encode(texts, "RETRIEVAL_DOCUMENT", PASSAGE_FORMAT)

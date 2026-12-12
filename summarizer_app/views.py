@@ -147,7 +147,9 @@ def config(request):
     return JsonResponse({
         "lengths": list(LENGTH_PRESETS),
         "default_length": DEFAULT_LENGTH,
-        "backends": list(BACKENDS),
+        # A cloud server (MODEL_MODE=cloud) has no local models to offer.
+        "backends": [b for b in BACKENDS if not (get_settings().cloud and b == "local")],
+        "model_mode": get_settings().model_mode,
         "gemini_enabled": bool(get_settings().gemini_api_key),
         "max_upload_mb": settings.PDFSUM_MAX_UPLOAD_MB,
         "max_question_chars": MAX_QUESTION_CHARS,
@@ -184,6 +186,8 @@ def _create(request):
     backend = request.POST.get("backend", "auto")
     if backend not in BACKENDS:
         backend = "auto"
+    if backend == "local" and get_settings().cloud:
+        return error("This server has no local models. Choose Gemini.", 400, "local_off")
     if backend == "gemini" and not get_settings().gemini_api_key:
         return error("Gemini is not configured on this server. Choose the local model.", 400, "gemini_off")
 

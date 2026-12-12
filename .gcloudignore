@@ -1,0 +1,14 @@
+# Files Cloud Build never receives. Secrets stay in .env locally and in Secret Manager on GCP.
+.env
+.env.*
+!.env.example
+.venv/
+var/
+**/__pycache__/
+.pytest_cache/
+evals/results/
+evals/dataset/
+evals/labels/
+tests/
+.git/
+*.log

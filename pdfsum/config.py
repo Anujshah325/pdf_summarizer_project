@@ -124,6 +124,14 @@ class Settings:
     reranker_model: str
     reader_model: str
     var_dir: Path
+    # local = Hugging Face models on this machine; cloud = no local models at all: Gemini (AI Studio
+    # key) writes and answers, Vertex AI Ranking reranks and Check Grounding fact-checks.
+    model_mode: str = "local"
+    google_cloud_project: str | None = None
+
+    @property
+    def cloud(self) -> bool:
+        return self.model_mode == "cloud"
 
 
 @lru_cache(maxsize=1)
@@ -133,6 +141,8 @@ def get_settings() -> Settings:
         tessdata = Path(tesseract_cmd).parent / "tessdata"
         if tessdata.is_dir():
             os.environ["TESSDATA_PREFIX"] = str(tessdata)
+    model_mode = _choice("MODEL_MODE", ("local", "cloud"), "local")
+    cloud = model_mode == "cloud"
     return Settings(
         summarizer_model=os.environ.get("SUMMARIZER_MODEL", "sshleifer/distilbart-cnn-12-6"),
         translation_model=os.environ.get("TRANSLATION_MODEL", "Helsinki-NLP/opus-mt-mul-en"),
@@ -152,7 +162,8 @@ def get_settings() -> Settings:
         llm_cache=_env_bool("LLM_CACHE", True),
         default_backend=os.environ.get("SUMMARY_BACKEND", "auto"),
         verifier_model=os.environ.get("VERIFIER_MODEL", "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"),
-        entail_threshold=_env_float("ENTAIL_THRESHOLD", 0.5),
+        # Check Grounding scores (cloud) sit near 0 or 1; a half-supported sentence scores about 0.5.
+        entail_threshold=_env_float("ENTAIL_THRESHOLD", 0.6 if cloud else 0.5),
         contradiction_threshold=_env_float("CONTRADICTION_THRESHOLD", 0.9),
         embedding_model=os.environ.get("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5"),
         # auto = Gemini embeddings when GEMINI_API_KEY is set, otherwise EMBEDDING_MODEL (local).
@@ -164,4 +175,6 @@ def get_settings() -> Settings:
         reranker_model=os.environ.get("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L6-v2"),
         reader_model=os.environ.get("READER_MODEL", "deepset/tinyroberta-squad2"),
         var_dir=VAR_DIR,
+        model_mode=model_mode,
+        google_cloud_project=(os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip() or None),
     )

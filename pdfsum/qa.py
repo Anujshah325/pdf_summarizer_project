@@ -20,6 +20,8 @@ import logging
 import re
 import threading
 import time
+
+import numpy as np
 from dataclasses import asdict, dataclass, field
 
 from . import config  # noqa: F401  (sets HF_HOME before transformers is imported)
@@ -184,7 +186,7 @@ def active_embedder_key() -> str:
     """The embedder new documents are indexed with: EMBEDDING_BACKEND, where auto means
     Gemini when an API key is set and the local EMBEDDING_MODEL otherwise."""
     settings = config.get_settings()
-    use_gemini = settings.embedding_backend == "gemini" or (
+    use_gemini = settings.cloud or settings.embedding_backend == "gemini" or (
         settings.embedding_backend == "auto" and settings.gemini_api_key)
     if use_gemini:
         return f"gemini:{settings.gemini_embedding_model}@{settings.embedding_dimensions}"
@@ -223,7 +225,7 @@ def embed_passages(texts: list[str]):
     try:
         return embedder, encode_passages(embedder, texts)
     except LLMError as exc:
-        if getattr(embedder, "key", "").startswith("local:"):
+        if getattr(embedder, "key", "").startswith("local:") or config.get_settings().cloud:
             raise
         log.warning("Gemini embeddings failed (%s); indexing with the local model instead.", exc)
         local = embedder_for_key(local_embedder_key())
@@ -231,7 +233,12 @@ def embed_passages(texts: list[str]):
 
 
 def get_reranker() -> Reranker:
+    """The cross-encoder, or with MODEL_MODE=cloud the Vertex AI Ranking API."""
     global _reranker
+    if config.get_settings().cloud:
+        from .cloud import get_reranker as cloud_reranker
+
+        return cloud_reranker()
     with _models_lock:
         if _reranker is None:
             _reranker = Reranker(config.get_settings().reranker_model)
@@ -253,10 +260,10 @@ class DenseIndex:
 
     def __init__(self, embedder, vectors):
         self.embedder = embedder
-        self.vectors = vectors
+        self.vectors = np.asarray(vectors, dtype=np.float32)  # torch tensors convert too
 
     def rank(self, query: str) -> list[int]:
-        query_vector = encode_query(self.embedder, query)
+        query_vector = np.asarray(encode_query(self.embedder, query), dtype=np.float32)
         similarities = (self.vectors @ query_vector).tolist()
         return sorted(range(len(similarities)), key=lambda i: similarities[i], reverse=True)
 
@@ -587,6 +594,8 @@ class _Answerer:
     def reader(self):
         if not self._reader_loaded:
             self._reader_loaded = True
+            if config.get_settings().cloud:  # no local models in cloud mode
+                return None
             try:
                 from .reader import get_reader
 

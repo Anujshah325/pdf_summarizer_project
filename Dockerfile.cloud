@@ -1,0 +1,25 @@
+# Backend API image for Google Cloud Run, with no local models (MODEL_MODE=cloud):
+# Gemini (AI Studio key) writes, answers, translates and reads scans; Vertex AI Ranking reranks;
+# Vertex AI Check Grounding fact-checks. No torch, transformers or Tesseract, so the image is
+# small and starts in seconds. Built by Cloud Build (deploy/cloudbuild.yaml), never locally.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    MODEL_MODE=cloud PDFSUM_VAR_DIR=/tmp/pdfsum LLM_CACHE=False \
+    DJANGO_DEBUG=False BEHIND_HTTPS_PROXY=True SECURE_COOKIES=True \
+    DJANGO_STATIC_ROOT=/app/staticfiles
+
+WORKDIR /app
+# Exact versions from uv.lock: the app and the deploy group (gunicorn, WhiteNoise); no local
+# models (the `local` group) and no test tools.
+COPY --from=ghcr.io/astral-sh/uv:0.9.9 /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy PATH="/opt/venv/bin:$PATH"
+COPY pyproject.toml uv.lock .python-version ./
+RUN uv sync --locked --no-default-groups --group deploy --no-cache
+
+COPY . .
+RUN DJANGO_SECRET_KEY=build python manage.py collectstatic --noinput
+
+# Cloud Run sets PORT. One process with threads: summaries run in background threads, so the
+# service runs with instance-based billing (CPU always on) and at most one instance.
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn pdf_summarizer_web_app.wsgi --bind 0.0.0.0:${PORT:-8080} --workers 1 --threads 8 --timeout 300"]
