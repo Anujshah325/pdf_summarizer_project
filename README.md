@@ -209,6 +209,23 @@ With `MODEL_MODE=cloud` the server loads no local model and never imports torch:
 - **Frontend:** `firebase.json` and `.env.production` in the frontend repo.
 - **Redeploy everything:** `bash deploy/deploy_gcp.sh v3`.
 
+**CI/CD (GitHub Actions).**
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `ci.yml` | pull requests, pushes to other branches | fast tests, extraction evals, builds `Dockerfile.cloud` and checks that the app loads with no torch |
+| `deploy.yml` | push to `main`, or by hand | CI first, then builds the image (tagged with the commit), pushes it to Artifact Registry, deploys to Cloud Run and runs a smoke test |
+| `rollback.yml` | by hand | sends all traffic to an earlier revision (default: the previous one) |
+| frontend `deploy.yml` | push to `main` of the frontend repo | tests, build against the Cloud Run URL, publish to Firebase Hosting, smoke test |
+
+- **Sign-in to Google Cloud:** GitHub uses Workload Identity Federation (pool and provider `github`), so no key is
+  stored in GitHub. Only the `Anujshah325` account, only from `refs/heads/main`, and only the trusted repos
+  `pdf_summarizer_project` and `pdf-summarizer-frontend` can act as the `github-deployer` service account.
+- **What the deployer can do:** deploy Cloud Run revisions (not change who can call the service), push to the
+  `pdfsum` image repository, and publish Firebase Hosting.
+- **Approvals:** add required reviewers to the `production` environment in the GitHub repo settings to approve
+  every deploy.
+
 Why Gemini uses an AI Studio key and not Vertex: since November 2026 the Google Cloud free-trial
 credit no longer pays for Gemini on Vertex AI, which refuses trial accounts with 403 "requires
 an eligible paid billing account". Ranking, Check Grounding, Cloud Run and Cloud SQL still run on

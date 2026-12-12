@@ -1,0 +1,53 @@
+name: Roll back backend
+
+# Send all traffic to an earlier Cloud Run revision, without rebuilding anything.
+# Leave "revision" empty to go back to the revision before the current one.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Revision name, e.g. pdfsum-api-00004-z8r (empty = the previous one)"
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: rag-517511
+  REGION: asia-south1
+  SERVICE: pdfsum-api
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/985487081040/locations/global/workloadIdentityPools/github/providers/github
+          service_account: github-deployer@rag-517511.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Switch traffic
+        env:
+          WANTED: ${{ inputs.revision }}
+        run: |
+          revisions=$(gcloud run revisions list --service="${SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" \
+            --sort-by=~metadata.creationTimestamp --format='value(metadata.name)')
+          echo "Revisions, newest first:"; echo "${revisions}"
+          target="${WANTED:-$(echo "${revisions}" | sed -n 2p)}"
+          if ! echo "${revisions}" | grep -qx "${target}"; then
+            echo "::error::Unknown revision '${target}'"; exit 1
+          fi
+          gcloud run services update-traffic "${SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" \
+            --to-revisions="${target}=100" --quiet
+          echo "### Rolled back to \`${target}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "The next deploy from main sends traffic to the new revision again." >> "$GITHUB_STEP_SUMMARY"
