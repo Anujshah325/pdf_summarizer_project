@@ -4,6 +4,7 @@ Everything machine-specific or secret is read from environment variables
 (or the .env file next to manage.py). See .env.example.
 """
 import os
+import sys
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -71,6 +72,10 @@ if DATABASE_URL:
 
     DATABASES = {"default": dj_database_url.parse(DATABASE_URL, conn_max_age=60, conn_health_checks=True)}
 else:
+    # Said out loud: without this, documents silently went to SQLite instead of Postgres.
+    if "pytest" not in sys.modules:
+        sys.stderr.write("WARNING: DATABASE_URL is not set, so data is stored in SQLite (var/db.sqlite3), "
+                         "not PostgreSQL/pgvector. Set DATABASE_URL in .env to use Postgres.\n")
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -138,6 +143,10 @@ SESSION_COOKIE_SECURE = HTTPS_ONLY
 CSRF_COOKIE_SECURE = HTTPS_ONLY
 SECURE_SSL_REDIRECT = HTTPS_ONLY
 SECURE_HSTS_SECONDS = 3600 if HTTPS_ONLY else 0
+# Behind a TLS-terminating proxy (Cloud Run, a load balancer) the app sees plain HTTP; trust the
+# proxy's X-Forwarded-Proto header, or SECURE_SSL_REDIRECT would redirect forever.
+if _env_bool("BEHIND_HTTPS_PROXY", False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_HTTPONLY = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True

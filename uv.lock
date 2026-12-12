@@ -1376,21 +1376,17 @@ dependencies = [
     { name = "django" },
     { name = "django-cors-headers" },
     { name = "google-adk" },
+    { name = "google-auth" },
     { name = "langdetect" },
+    { name = "numpy" },
     { name = "pdfplumber" },
     { name = "pgvector" },
     { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pypdfium2" },
-    { name = "pytesseract" },
     { name = "python-docx" },
     { name = "python-dotenv" },
     { name = "requests" },
-    { name = "sacremoses" },
-    { name = "sentencepiece" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
-    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-    { name = "transformers" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1407,6 +1403,14 @@ dev = [
     { name = "rapidfuzz" },
     { name = "selenium" },
 ]
+local = [
+    { name = "pytesseract" },
+    { name = "sacremoses" },
+    { name = "sentencepiece" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
+    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
+    { name = "transformers" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1414,21 +1418,17 @@ requires-dist = [
     { name = "django", specifier = ">=5.2,<7" },
     { name = "django-cors-headers", specifier = ">=4.4" },
     { name = "google-adk", specifier = ">=1.0" },
+    { name = "google-auth", specifier = ">=2.30" },
     { name = "langdetect", specifier = "==1.0.9" },
+    { name = "numpy", specifier = ">=1.26" },
     { name = "pdfplumber", specifier = ">=0.11" },
     { name = "pgvector", specifier = ">=0.3" },
     { name = "pillow", specifier = ">=10" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pypdfium2", specifier = ">=4.30" },
-    { name = "pytesseract", specifier = ">=0.3.10" },
     { name = "python-docx", specifier = ">=1.1" },
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "requests", specifier = ">=2.31" },
-    { name = "sacremoses", specifier = ">=0.1" },
-    { name = "sentencepiece", specifier = ">=0.2" },
-    { name = "torch", marker = "sys_platform != 'darwin'", specifier = ">=2.2", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform == 'darwin'", specifier = ">=2.2" },
-    { name = "transformers", specifier = ">=4.40,<6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 
@@ -1444,6 +1444,14 @@ dev = [
     { name = "pytest-django", specifier = ">=4.9" },
     { name = "rapidfuzz", specifier = ">=3" },
     { name = "selenium", specifier = ">=4.20" },
+]
+local = [
+    { name = "pytesseract", specifier = ">=0.3.10" },
+    { name = "sacremoses", specifier = ">=0.1" },
+    { name = "sentencepiece", specifier = ">=0.2" },
+    { name = "torch", marker = "sys_platform != 'darwin'", specifier = ">=2.2", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "sys_platform == 'darwin'", specifier = ">=2.2" },
+    { name = "transformers", specifier = ">=4.40,<6" },
 ]
 
 [[package]]

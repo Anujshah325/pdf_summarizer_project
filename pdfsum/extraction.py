@@ -210,9 +210,18 @@ def _render(page, dpi: int):
 
 
 def _ocr_image(image, langs: str) -> str:
+    """Text of a page image: Tesseract when installed, otherwise Gemini (e.g. MODEL_MODE=cloud)."""
+    settings = get_settings()
+    if not settings.tesseract_cmd and settings.gemini_api_key:
+        from .llm import LLMError
+        from .sources import _gemini_transcribe
+
+        try:
+            return _gemini_transcribe(image)
+        except LLMError as exc:
+            raise OCRUnavailableError(f"Gemini could not read the scanned page: {exc}") from exc
     import pytesseract
 
-    settings = get_settings()
     if not settings.tesseract_cmd:
         raise OCRUnavailableError(
             "This PDF needs OCR but Tesseract is not installed. Install it and set TESSERACT_CMD."

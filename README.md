@@ -179,12 +179,51 @@ The backend and frontend deploy separately.
 - **Frontend** (separate repo): build it with `VITE_API_URL=https://api.example.com` and host
   the static `dist/` folder anywhere: Vercel, Netlify, nginx or any CDN.
 
+### Deploying to Google Cloud (cloud mode, no local models)
+
+The live demo runs at **https://rag-517511.web.app** (frontend, Firebase Hosting); the frontend calls the
+API at `https://pdfsum-api-985487081040.asia-south1.run.app` (Cloud Run) directly.
+
+With `MODEL_MODE=cloud` the server loads no local model and never imports torch:
+
+| Job | Local mode | Cloud mode |
+|---|---|---|
+| Summaries, answers, agents | Gemini or distilbart / tinyroberta | Gemini (AI Studio key) |
+| Embeddings | Gemini or bge-small | Gemini embeddings (no local fallback) |
+| Reranking | MiniLM cross-encoder | Vertex AI Ranking API (`semantic-ranker-default`) |
+| Fact-checking | DeBERTa NLI verifier | Vertex AI Check Grounding API |
+| Scanned pages and images | Tesseract | Gemini reads the page image |
+| Translation for fact-checking | Marian (opus-mt) | Gemini |
+
+- **Image:** `Dockerfile.cloud`, built by Cloud Build (`deploy/cloudbuild.yaml`). It installs no
+  `local` dependency group, so the image is small and starts in seconds. `.gcloudignore` keeps
+  `.env`, `var/`, tests and eval data out of the upload.
+- **Cloud Run** `pdfsum-api` runs in asia-south1 with one instance and CPU always on, because
+  summaries run in background threads. Migrations run at startup.
+  - Non-secret settings: `deploy/env.cloudrun.yaml`.
+  - Secrets: `DATABASE_URL`, `DJANGO_SECRET_KEY` and `GEMINI_API_KEY`, from Secret Manager.
+  - Service account: `pdfsum-run`, with Cloud SQL Client, Discovery Engine Viewer (Ranking and
+    Check Grounding), log writing, and access to those three secrets only.
+- **Database:** Cloud SQL PostgreSQL 17 `pdfsum-db` (db-f1-micro) with pgvector, reached
+  through the Cloud SQL socket.
+- **Frontend:** `firebase.json` and `.env.production` in the frontend repo.
+- **Redeploy everything:** `bash deploy/deploy_gcp.sh v3`.
+
+Why Gemini uses an AI Studio key and not Vertex: since November 2026 the Google Cloud free-trial
+credit no longer pays for Gemini on Vertex AI, which refuses trial accounts with 403 "requires
+an eligible paid billing account". Ranking, Check Grounding, Cloud Run and Cloud SQL still run on
+the credit.
+
+Use `ENTAIL_THRESHOLD` (default 0.6 in cloud mode) to tune Check Grounding. Its scores sit
+near 0 or 1, and a half-supported sentence scores about 0.5.
+
 ## Configuration
 
 All settings live in `.env` (see `.env.example`).
 
 | Variable | Purpose |
 |---|---|
+| `MODEL_MODE` | `local` (default) or `cloud`: no local models; Vertex AI Ranking and Check Grounding instead (needs `GOOGLE_CLOUD_PROJECT`) |
 | `SUMMARY_BACKEND` | `auto` (Gemini if a key is set, else local), `local` or `gemini` |
 | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_JUDGE_MODEL` | Gemini writer and the separate eval judge |
 | `VERIFIER_MODEL`, `ENTAIL_THRESHOLD` | Fact-checking model and its entailment threshold |
@@ -392,13 +431,15 @@ pdfsum/
   structure.py   sources.py                                   headings and tables; Word and image input
   questions.py   safety.py                                    generated questions; injection and bias defences
   decompose.py                                                multi-part questions -> sub-questions
+  cloud.py                                                    MODEL_MODE=cloud: Vertex AI Ranking, Check Grounding, Gemini translation
   pipeline.py                                                 the one pipeline used everywhere
 summarizer_app/   Django app: the JSON API (views.py), background jobs, Summary and Chunk models,
                   vectorstore.py (pgvector), agents.py (Google ADK research agents)
 pdf_summarizer_web_app/   Django settings (CORS, limits) and URL routing
 app/main.py               ASGI entry point for `uvicorn app.main:app`
 evals/            datasets, metrics, runners, comparison, benchmark, human labelling
-tests/            pytest suite (test_api.py covers the API)
+tests/            pytest suite (test_api.py covers the API, test_cloud.py cloud mode)
+Dockerfile.cloud, deploy/   Google Cloud image, Cloud Build config, Cloud Run settings, redeploy script
 scripts/          e2e test (backend + the React frontend in Chrome), Gemini check
 ```
 

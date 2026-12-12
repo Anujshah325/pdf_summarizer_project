@@ -6,7 +6,7 @@ tests exercise the in-database ranking (PgDenseIndex) as well.
 from unittest import mock
 
 import pytest
-import torch
+import numpy as np
 from django.db import connection
 
 from pdfsum import qa
@@ -145,7 +145,7 @@ def test_gemini_embedding_2_uses_text_prefixes_and_normalises():
     assert client.calls[1]["texts"] == ["task: search result | query: How did revenue change?"]
     assert all(call["task_type"] is None and call["dimensions"] == 768 for call in client.calls)
     assert vectors.shape == (1, 768) and query.shape == (1, 768)  # cut to size even if the API ignored it
-    assert torch.allclose(vectors.norm(dim=-1), torch.ones(1))
+    assert np.allclose(np.linalg.norm(vectors, axis=-1), 1.0)
     assert embedder.key == "gemini:gemini-embedding-2@768"
 
 
