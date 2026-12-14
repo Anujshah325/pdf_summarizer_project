@@ -67,6 +67,7 @@ _translator_error: str | None = None
 def get_summarizer():
     """Load the local summarization model once per process."""
     global _summarizer
+    _no_local_models()
     with _model_lock:
         if _summarizer is None:
             from .summarizer import Summarizer
@@ -93,6 +94,10 @@ def get_translator():
     """Load the translation model once per process; returns None if it cannot load."""
     global _translator, _translator_error
     with _model_lock:
+        if _translator is None and _translator_error is None and get_settings().cloud:
+            from .cloud import GeminiTranslator
+
+            _translator = GeminiTranslator()
         if _translator is None and _translator_error is None:
             from .translator import Translator
 
@@ -102,6 +107,12 @@ def get_translator():
                 _translator_error = str(exc)
                 log.warning("Translation disabled: %s", exc)
         return _translator
+
+
+def _no_local_models() -> None:
+    if get_settings().cloud:
+        raise LLMNotConfigured("This server runs without local models (MODEL_MODE=cloud) and needs "
+                               "Gemini: set GEMINI_API_KEY.")
 
 
 def get_verifier():
@@ -207,7 +218,7 @@ def summarize_pdf(
         try:
             active_backend = make_backend(backend_name, strategy, llm_client)
         except LLMNotConfigured:
-            if backend is not None and backend != "auto":
+            if (backend is not None and backend != "auto") or settings.cloud:
                 raise
             backend_name, active_backend = "local", make_backend("local")
 
