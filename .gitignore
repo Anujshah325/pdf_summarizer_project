@@ -1,5 +1,22 @@
-
+# Python
 venv/
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# Local configuration and secrets
+.env
+
+# Runtime data: database, uploads, model caches, logs
+var/
+db.sqlite3
+
+# Generated eval data and results
+evals/dataset/generated/
+evals/dataset/manifest.json
+evals/dataset/private/
+evals/results/
+
+# Downloaded benchmark data (python -m evals.benchmark --fetch)
+evals/dataset/public/
