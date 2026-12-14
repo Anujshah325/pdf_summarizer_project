@@ -117,6 +117,14 @@ class TestUpload:
         assert response.status_code == 400 and "Gemini is not configured" in response.json()["error"]
         assert not Summary.objects.exists()
 
+    def test_cloud_server_offers_no_local_model(self, client, pdfs, env_settings):
+        env_settings(MODEL_MODE="cloud", GEMINI_API_KEY="test-key")
+        data = Client().get(reverse("config")).json()
+        assert "local" not in data["backends"] and data["model_mode"] == "cloud"
+        response = upload(client, pdfs["native"], backend="local")
+        assert response.status_code == 400 and response.json()["code"] == "local_off"
+        assert not Summary.objects.exists()
+
     def test_successful_upload_flow(self, client, pdfs, fake_models):
         created = upload(client, pdfs["native"], length="short").json()
         assert created["status"] == "done" and created["filename"] == "native.pdf"  # tests run jobs inline

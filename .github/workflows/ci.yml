@@ -1,8 +1,19 @@
 name: CI
 
+# Pull requests and pushes to any branch except main. Pushes to main run these same jobs
+# from deploy.yml (workflow_call) before deploying, so main is never tested twice.
 on:
-  push:
   pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -25,7 +36,7 @@ jobs:
       - name: Install dependencies (CPU torch)
         run: uv sync --locked
 
-      # Fast tests use fake models: no downloads, no API key.
+      # Fast tests use fake models: no downloads, no API key. Includes the cloud-mode tests.
       - name: Unit and integration tests
         run: uv run pytest -m "not slow" -q
 
@@ -39,3 +50,26 @@ jobs:
         with:
           name: eval-report
           path: evals/results/ci/
+
+  # The image Cloud Run serves: it must build, and the app must load without any local model.
+  cloud-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the cloud image
+        run: docker build -f Dockerfile.cloud -t pdfsum-api:ci .
+
+      - name: The app loads in cloud mode, with no torch installed
+        run: |
+          docker run --rm -e DJANGO_SECRET_KEY=ci -e DATABASE_URL= -e GOOGLE_CLOUD_PROJECT=ci \
+            -e DJANGO_SETTINGS_MODULE=pdf_summarizer_web_app.settings pdfsum-api:ci python -c "
+          import importlib.util, django
+          assert importlib.util.find_spec('torch') is None, 'torch must not be in the cloud image'
+          django.setup()
+          import summarizer_app.views, summarizer_app.jobs, summarizer_app.agents
+          from pdfsum import qa, verify
+          assert type(qa.get_reranker()).__name__ == 'RankingReranker'
+          assert type(verify.get_verifier().scorer).__name__ == 'GroundingScorer'
+          print('cloud image OK')"

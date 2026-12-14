@@ -112,7 +112,8 @@ def build() -> list[dict]:
         "id": "real_planetspark_brochure",
         "file": str((samples / "sample_native.pdf").relative_to(PROJECT)),
         "kind": "quality",
-        "expected_method": "native",
+        # Pages 1 and 18 are pictures with almost no text layer, so they are OCR'd.
+        "expected_method": "mixed",
         "expected_language": "en",
         "key_points": [["planetspark"], ["teach"]],
         # Invented by the original pipeline; must never come back.

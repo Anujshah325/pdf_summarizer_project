@@ -270,6 +270,12 @@ def get_verifier() -> Verifier:
     with _lock:
         if _verifier is None:
             settings = config.get_settings()
-            _verifier = Verifier(NLIScorer(settings.verifier_model), threshold=settings.entail_threshold,
+            if settings.cloud:  # Vertex AI Check Grounding instead of the local NLI model
+                from .cloud import GroundingScorer
+
+                scorer = GroundingScorer()
+            else:
+                scorer = NLIScorer(settings.verifier_model)
+            _verifier = Verifier(scorer, threshold=settings.entail_threshold,
                                  contradiction_threshold=settings.contradiction_threshold)
         return _verifier

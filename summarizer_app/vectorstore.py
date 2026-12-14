@@ -129,10 +129,8 @@ def retriever_for(record: Summary, **kwargs) -> qa.Retriever:
     if connection.vendor == "postgresql":
         dense = PgDenseIndex(record.pk, embedder, key)
     else:
-        import torch
-
         vectors = Chunk.objects.filter(summary=record).order_by("index").values_list("embedding", flat=True)
-        dense = qa.DenseIndex(embedder, torch.tensor([list(v) for v in vectors], dtype=torch.float32))
+        dense = qa.DenseIndex(embedder, [list(v) for v in vectors])
     return qa.Retriever(document, dense_index=dense, **kwargs)
 
 
